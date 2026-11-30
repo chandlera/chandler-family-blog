@@ -1,10 +1,5 @@
 module.exports = {
-    purge: {
-        content: ["public/**/*.html"],
-        options: {
-            safelist: [],
-        },
-    },
+    content: ["public/**/*.html"],
     theme: {
         extend: {
             colors: {

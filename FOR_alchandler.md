@@ -2,265 +2,230 @@
 
 ## Overview
 
-This is a static site generator for a family blog that pulls blog post content from a Notion database and generates a fast, optimized website. It's built with **11ty** (Eleventy), styled with **Tailwind CSS**, and deploys as a static site.
+This is a static site generator for a family blog. Posts are written in a
+**Directus CMS**; this project pulls them at build time and emits a fast,
+static website built with **11ty (Eleventy)** and **Tailwind CSS**.
 
-Think of it as a bridge between Notion (your content management system) and a published website. You write and organize posts in Notion, and this tool automatically transforms them into a beautiful, fast website.
+Think of it as a bridge between Directus and a published website. You write
+in the CMS, Netlify builds, and the site appears. No database runs on the
+public site, no client-side JavaScript fetches content, and the published
+pages are plain HTML and CSS.
 
 ## Architecture
 
 ### The Big Picture
 
 ```
-Notion Database (source of truth)
+Directus CMS (source of truth)
+         ↓  GET /items/posts  (Bearer token)
+11ty build (src/_data/posts.mjs normalizes posts)
          ↓
-Notion API (fetch posts & blocks)
+Liquid templates (index + one page per post)
          ↓
-11ty Build Process (generate HTML)
+Static site (public/)
          ↓
-Static Site (public/ folder)
-         ↓
-Deployed Website
+Netlify
 ```
 
 ### Key Components
 
-#### 1. **Data Layer** (`src/_data/`)
-- `notion.js`: Fetches blog posts and their content from Notion via the API
-- `posts.js`: Legacy data source (attempts to fetch from external API, now returns empty)
-- `helpers.js`: Utility functions
+#### 1. Data Layer (`src/_data/posts.mjs`)
 
-**How it works:**
-1. `notion.js` queries your Notion database for posts with Status = "Published"
-2. It extracts text content, images, metadata from Notion's response
-3. It fetches the page blocks (the actual content) from each post
-4. Converts Notion blocks (paragraphs, headings, images) to markdown format
-5. Returns structured post objects that 11ty can render
+The whole CMS integration lives in one file. It:
 
-#### 2. **Templates Layer** (`src/_templates/`)
-- `default.liquid`: Main layout template for all pages
-- `_metadata.liquid`: (inlined in default.liquid) OpenGraph/Twitter meta tags
-- `_footer.liquid`: (inlined in default.liquid) Footer with copyright year
+1. Reads `DIRECTUS_URL`, `DIRECTUS_CHANDLER_FAMILY_TOKEN`, and `DIRECTUS_SITE_ID` from the environment.
+2. Calls `GET {DIRECTUS_URL}/items/posts` with `Authorization: Bearer <token>`.
+3. Filters to `status = Published` **and** `site_id = chandler-family`, sorts newest first, and asks for only the fields the site uses.
+4. Pages through results 100 at a time, so a growing blog doesn't silently lose posts at the API's page limit.
+5. Normalizes the Directus shape into the lowercase fields the templates expect.
+6. Returns an array, which Eleventy exposes to templates as `posts`.
 
-**Important Note:** Liquid templates in this project use a modified syntax - inline template includes are used instead of separate includes to avoid context passing issues with the Eleventy/LiquidJS combo.
+Post bodies are included in the list response (`Content`), so there is no
+second call per post. That matters: the old Notion integration made one
+block-children call per post and had to reassemble blocks into markdown.
 
-#### 3. **Content Layer** (`src/`)
-- `index.md`: Homepage - displays all Notion posts in a grid
-- `about.md`: About page - static markdown
-- `post.md`: Post detail template - pagination pulls individual posts from Notion data
+**Directus response shape (one post):**
 
-#### 4. **Styles** (`src/styles/`)
-- `tailwind.css`: Tailwind CSS configuration and custom styles
-- Compiled to `src/_tmp/style.css` during build, then copied to `public/css/style.css`
+```json
+{
+  "id": "f705dd6d-...",
+  "site_id": "chandler-family",
+  "status": "Published",
+  "Title": "First Post",
+  "Slug": null,
+  "Content": "<p>some content here</p>",
+  "Excerpt": null,
+  "Featured_Image": null,
+  "Gallery": []
+}
+```
+
+**Field mapping:**
+
+| Directus | Template field | Notes |
+|---|---|---|
+| `Title` | `title` | |
+| `Slug` | `slug` | Falls back to `slugify(Title)` when null |
+| `status` | `status` | Drives the badge color |
+| `Excerpt` | `excerpt` | `null` when empty, so Liquid skips the block |
+| `Content` | `content` | Raw HTML — do **not** run it through Markdown; in-body `/assets/` links are rewritten to absolute Directus URLs |
+| `Featured_Image` | `image` | Full URL passed through; a bare ID becomes `{DIRECTUS_URL}/assets/{id}` |
+| `Gallery` | `gallery` | Same URL normalization, array of strings |
+| `date_created` | `created` | Used for ordering |
+
+**Caching:** via `@11ty/eleventy-fetch`, stored in `.cache/`.
+`CACHE_DURATION` is `"0s"` during a production build (always fresh) and
+`"1h"` under `eleventy --serve` (keeps local development snappy). A missing
+token throws a clear error rather than silently publishing an empty site.
+
+#### 2. Templates (`src/`)
+
+- `index.md` — loops `posts` into a card grid. Shows title, status badge, and excerpt.
+- `post.md` — paginates `posts` one at a time (`size: 1`) and generates `/posts/{slug}/` for each.
+- `about.md` — static page.
+- `_templates/default.liquid` — shared layout, nav, footer.
+
+Two Liquid gotchas are baked into these templates:
+
+- **Empty strings are truthy in Liquid.** The data layer returns `null` for
+  missing images and excerpts so `{% if post.image %}` actually works.
+- **`Content` is already HTML.** Liquid prints it raw; passing it through
+  markdown-it would mangle or double-wrap it.
+
+#### 3. Styles (`src/styles/`)
+
+- `tailwind.css` — Tailwind entry point plus custom `.image` helpers.
+- `tailwind.config.js` — `content: ["public/**/*.html"]`.
+
+The CSS compiles **after** Eleventy (`eleventy && postcss ...`). That order
+is deliberate: the status badge builds its class dynamically
+(`bg-{{ status | statusBadgeColor }}-600`), so Tailwind can only see
+`bg-blue-600` in the generated HTML. Compile the CSS first and those classes
+get purged, leaving white-on-white badge text.
 
 ### Build Pipeline
 
 ```
-npm run build/start
+npm run build
     ↓
-Load .env (NOTION_TOKEN, DATABASE_ID)
+Load .env (Directus URL, token, site)
     ↓
-11ty processes data files (src/_data/*.js)
+Eleventy runs src/_data/posts.mjs
     ↓
-notion.js queries Notion API v2025-09-03
+GET /items/posts (filtered, sorted, paginated)
     ↓
-Extract posts → Fetch blocks → Convert to markdown
+Normalize → `posts` array
     ↓
-Render Liquid templates with post data
+Render Liquid templates → public/*.html
     ↓
-Generate HTML files in public/
+PostCSS + Tailwind → src/_tmp/style.css → public/css/style.css
     ↓
-PostCSS processes Tailwind CSS
-    ↓
-Output optimized CSS to public/css/style.css
-    ↓
-Complete static site ready to deploy
+Deploy public/ to Netlify
 ```
 
-## Technologies & Why We Use Them
+## Technologies & Why
 
-### **11ty (Eleventy)**
-A lightweight, zero-config static site generator. We chose it because:
-- Fast build times
-- Simple data file system (11ty loads files in `_data/` as global data)
-- Works great with Liquid templates (our choice for simplicity)
-- No client-side JS bloat
+- **11ty 3** — fast, zero client-side JS, data files make API pulling trivial.
+- **Directus** — a headless CMS with a REST API. Posts, images, and metadata live there; the site stays static.
+- **Tailwind CSS 3** — utility classes with purge for a tiny stylesheet.
+- **Liquid** — simple templating, no extra runtime.
+- **`@11ty/eleventy-fetch`** — the maintained successor to `@11ty/eleventy-cache-assets`, which 11ty archived.
 
-### **Notion API**
-Provides structured access to your Notion database as JSON. Instead of manually updating the site, you just update Notion and redeploy.
+## History: Notion → Directus (November 2026)
 
-### **Tailwind CSS**
-Utility-first CSS framework for rapid styling. We chose it because:
-- Fast development - just add class names
-- Small output when using purge/content configuration
-- Responsive design built-in
-- No unused CSS in production
+The blog originally read from a Notion database. That integration had four
+problems that pushed the move:
 
-### **Liquid Templates**
-Template language used by 11ty. Similar to Jinja2/Jekyll templates. Familiar if you've used Shopify or Jekyll.
+1. **Expiring images.** Notion `file` URLs are signed S3 links valid for about an hour. Block data was cached for a day, so images were already dead when the HTML was built.
+2. **Inconsistent caching.** The database query passed `dryRun: true`, which skips both cache reads *and* writes, while block children were cached for a day. The post list updated; the bodies didn't.
+3. **Lossy rich text.** The mapper kept only `rich_text[0]`, dropping every span after the first — including bold, links, and trailing sentences.
+4. **No pagination.** Both the query and block-children calls cap at 100, with no handling for more.
 
-## Recent Major Changes: Notion API Migration (Feb 2025)
-
-### The Problem
-Notion depreciated the old database-centric API. They moved to a **data source architecture** where databases can contain multiple linked data sources, requiring API changes.
-
-### What Changed
-**Before (2021-08-16 API):**
-```
-POST /databases/{database_id}/query
-```
-
-**After (2025-09-03 API):**
-```
-PATCH /data_sources/{data_source_id}/query
-```
-
-### How We Fixed It
-1. Added `getDataSourceId()` function that fetches the database and extracts the data source ID
-2. Updated all API calls to use `/data_sources/` endpoints
-3. Updated API version header from `2021-08-16` to `2025-09-03`
-4. Added defensive null-checking with optional chaining (`?.`) throughout to handle API response variations
+The Directus version fixes all four: bodies come inline as HTML, one filter
+call returns the whole list, images resolve to stable asset URLs, and the
+loop pages until exhausted.
 
 ### Lessons Learned
-- Third-party APIs change. Always handle responses defensively
-- Use optional chaining (`?.`) for nested object access - it prevents crashes when properties are missing
-- Cache API responses when possible (we use `@11ty/eleventy-cache-assets` to cache for 1 day)
-- Version headers matter - always update them when APIs are deprecated
 
-## Build Errors We Fixed
-
-### 1. **Liquid Template Syntax Error** (Line 13, default.liquid)
-**Problem:** Used `+` operator for string concatenation
-```liquid
-{{ metadata.url + page.url }}  ❌
-```
-**Solution:** Use Liquid's `append` filter
-```liquid
-{{ metadata.url | append: page.url }}  ✅
-```
-**Why:** Liquid doesn't support `+` for concatenation; you must use filters.
-
-### 2. **Undefined Page Date in Footer** (Line 4, _footer.liquid)
-**Problem:** Not all pages have a `page.date` property, causing crashes
-```liquid
-{{ page.date | date: "%Y" }}  ❌ Fails if page.date is undefined
-```
-**Solution:** Add conditional check with fallback
-```liquid
-{% if page.date %}{{ page.date | date: "%Y" }}{% else %}{{ "now" | date: "%Y" }}{% endif %}  ✅
-```
-
-### 3. **Posts Data Source Error Handling** (posts.js)
-**Problem:** External API endpoint returns 404, crashing the build
-**Solution:** Added try-catch with empty array fallback
-```javascript
-} catch (error) {
-    console.error(error);
-    return [];  // Return empty array on failure
-}
-```
-**Why:** Graceful degradation - the site builds successfully even if external data isn't available.
-
-### 4. **Notion API Response Structure Changes** (notion.js)
-**Problem:** New API returns different response structure, causing "Cannot read properties of undefined" errors
-**Solution:**
-- Added defensive checks before accessing nested properties
-- Used optional chaining (`?.`) and null coalescing (`||`)
-- Added try-catch in property mapping functions
-- Filter out empty/invalid blocks from output
-
-```javascript
-mdText = blockContent?.text?.[0]?.text?.content || '';  // Safe access
-```
-
-## Key Code Patterns
-
-### Pattern 1: Caching API Responses
-```javascript
-const data = await Cache(url, {
-    duration: "1d",  // Cache for 1 day
-    type: "json",
-    fetchOptions: { /* axios options */ }
-});
-```
-This prevents hammering the Notion API on every build.
-
-### Pattern 2: Defensive Object Access
-```javascript
-// Instead of:
-const name = response.data.user.name  // Crashes if any property is undefined
-
-// Use:
-const name = response?.data?.user?.name || 'Unknown'  // Safe, with fallback
-```
-
-### Pattern 3: Array Mapping with Filtering
-```javascript
-const validItems = items
-    .map(transformItem)
-    .filter(item => item != null)  // Remove nulls/undefined
-    .join('\n');
-```
+- **Isolate the API in one module.** Swapping Notion for Directus touched one data file plus two templates. Everything else — build, styles, deploy — stayed put.
+- **Read the library, not the docs.** `dryRun` looked like "fetch without saving"; the source showed it disables the cache entirely. Ten seconds in `node_modules` explained a year of inconsistent builds.
+- **Signed URLs and caches don't mix.** If a provider hands you expiring media links, either download the media or don't cache the link.
+- **Liquid truthiness is not JavaScript truthiness.** `""` is truthy, so guard on `null`, not empty strings.
+- **Tailwind sees only literal classes.** Dynamically assembled class names must exist in a scanned file (here, the generated HTML) or be safelisted.
+- **Assume every list endpoint paginates.** A for-loop over pages is cheap insurance against a post silently vanishing at item 101.
 
 ## Common Tasks
 
-### Adding a New Blog Post
-1. Create a page in your Notion database
-2. Set Status = "Published"
-3. Run `npm run build` or wait for automated deploy
-4. Post appears on the site
+### Publishing a post
 
-### Updating Styles
-1. Edit `src/styles/tailwind.css`
-2. Run `npm run start` (auto-recompiles)
-3. Changes appear in browser instantly
+1. In Directus, create an item in `posts`.
+2. Set `site_id = chandler-family` and `status = Published`.
+3. Fill `Title` and `Content` (HTML). `Slug`, `Excerpt`, and `Featured_Image` are optional; the slug falls back to the title.
+4. Rebuild the site (push, or run `npm run build`).
 
-### Debugging Notion Integration
-1. Check `.env` file has valid `NOTION_TOKEN` and `DATABASE_ID`
-2. Run `npm run build` and look for "Fetching:" log messages
-3. Check if Notion integration has database access in https://www.notion.so/my-integrations
+Netlify builds on git pushes, not on CMS edits. To publish without a code
+change, point a Directus Flow at a Netlify build hook.
+
+### Adding a field
+
+1. Add it to the `fields` query in `src/_data/posts.mjs`.
+2. Add it to `normalizePost`.
+3. Use it in a template.
+
+### Debugging the CMS pull
+
+```bash
+# Check env vars are present (prints names only)
+node -e 'require("dotenv").config({quiet:true}); console.log(!!process.env.DIRECTUS_CHANDLER_FAMILY_TOKEN)'
+
+# Run just the data layer
+node -e 'import("./src/_data/posts.mjs").then(m => m.default()).then(p => console.log(p.length, p[0]))'
+```
+
+Common causes of an empty list: no posts with the right `site_id` and
+`status`; the token's role lacks read permission; or the site ID doesn't
+match the CMS value exactly.
+
+### Images 403 in the browser
+
+The static token proves the *build* may read files, but the browser has no
+token. File fields must either be publicly readable in Directus or return
+absolute public URLs. If `Featured_Image` is a bare ID and the file is
+private, the image will fail for visitors.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Build throws "DIRECTUS_CHANDLER_FAMILY_TOKEN is not set" | Missing env var locally or in Netlify |
+| Build throws "Failed to fetch posts from Directus ... 403" | Token invalid, expired, or role lacks access |
+| Site builds but shows no posts | Filter mismatch (`site_id`, `status`) — check the CMS values |
+| Post page 404s | `slug` changed; permalinks are generated from it |
+| Badge text invisible | CSS compiled before HTML (Tailwind purged the class) |
+| Styles not updating | Re-run `npm start`; Tailwind needs to recompile |
 
 ## Deployment
 
-Currently deploys to Netlify. The build command is:
-```bash
-npm run build
+Netlify runs `npm run build` and publishes `public/`. Required environment
+variables in the Netlify UI:
+
 ```
-
-This generates the static site in the `public/` folder which is then deployed.
-
-## Performance Notes
-
-- **Static site:** No server-side rendering, pure HTML/CSS/JS
-- **Caching:** Notion API responses cached for 1 day (set in `notion.js`)
-- **CSS:** Tailwind purges unused styles, keeping bundle small
-- **Images:** Hosted externally (via Notion), not bundled
+DIRECTUS_URL=https://directus.chandler-family.org
+DIRECTUS_CHANDLER_FAMILY_TOKEN=<static token>
+DIRECTUS_SITE_ID=chandler-family
+```
 
 ## Potential Improvements
 
-1. **Image optimization**: Currently hotlinks from Notion. Could download and optimize images locally
-2. **Search**: Could add client-side search using a library like Lunr.js
-3. **Comments**: Could add Disqus or similar for post comments
-4. **Analytics**: Could add Google Analytics or Plausible
-5. **RSS Feed**: Could generate RSS feed for subscribers
-6. **Incremental builds**: Could use 11ty's incremental build feature for faster rebuilds
-
-## When Things Break
-
-### Build fails with "Cannot read properties of undefined"
-→ Notion API response format changed. Check `notion.js` property mapping logic.
-
-### Posts not appearing
-→ Check Notion: Status must = "Published" and integration must have access.
-
-### Styles not updating
-→ Run `npm run start` again, Tailwind needs to recompile.
-
-### Git push permission denied
-→ SSH key issue. Check `~/.ssh/config` - need separate keys for personal vs enterprise accounts.
+1. **Build hook from Directus** — publish without a commit.
+2. **Image optimization** — Directus can transform assets (`?width=...&format=webp`); use that instead of shipping originals.
+3. **RSS feed** — Eleventy can generate one from `posts`.
+4. **Gallery rendering** — `gallery` is normalized but not displayed yet.
+5. **Draft previews** — allow a `Draft` status behind a non-production flag.
 
 ---
 
-**Last Updated:** February 2025
-**Current API Version:** Notion API 2025-09-03
-**Framework:** 11ty 3.1.2
+**Last Updated:** November 2026
+**CMS:** Directus (`directus.chandler-family.org`)
+**Framework:** 11ty 3.1.8
 **Styling:** Tailwind CSS 3.4.19

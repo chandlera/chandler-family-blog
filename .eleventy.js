@@ -1,4 +1,3 @@
-const slugify = require('slugify');
 const HtmlMin = require('html-minifier');
 
 module.exports = function (eleventyConfig) {
@@ -22,18 +21,6 @@ module.exports = function (eleventyConfig) {
 
   eleventyConfig.addShortcode("version", function () {
     return String(Date.now());
-  });
-
-  let markdownIt = require("markdown-it");
-  let options = {
-    html: true,
-    breaks: true,
-    linkify: true
-  };
-  const MarkDownIt = new markdownIt(options);
-  
-  eleventyConfig.addFilter('markIt', (content) => {
-    return MarkDownIt.render(content);
   });
 
   eleventyConfig.addFilter('stringify', (content) => {

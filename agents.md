@@ -4,10 +4,10 @@ This document describes how to use Claude and specialized agents to work on this
 
 ## Project Context
 
-- **Framework:** 11ty static site generator with Notion API integration
+- **Framework:** 11ty static site generator with Directus CMS integration
 - **Build Command:** `npm run build` (for production) or `npm run start` (development)
 - **Key Files:**
-  - `src/_data/notion.js` - Notion API integration
+  - `src/_data/posts.mjs` - Directus API integration
   - `src/_templates/default.liquid` - Main template
   - `src/styles/tailwind.css` - Styling
   - `.eleventy.js` - 11ty configuration
@@ -16,7 +16,7 @@ This document describes how to use Claude and specialized agents to work on this
 
 ### General Purpose Agent (`subagent_type: general-purpose`)
 Use for:
-- Researching Notion API changes
+- Researching Directus API changes
 - Understanding existing code
 - Answering questions about the codebase
 - Multi-step troubleshooting
@@ -35,13 +35,13 @@ Use for:
 
 **Example:**
 ```
-How does the Notion data flow through the build process?
+How does the Directus data flow through the build process?
 ```
 
 Command pattern for thorough exploration:
 ```bash
 # Use the Explore agent for open-ended questions about code structure
-Task(subagent_type: Explore, description: "Explore Notion data flow")
+Task(subagent_type: Explore, description: "Explore Directus data flow")
 ```
 
 ### Bash Agent (Direct Commands)
@@ -75,9 +75,9 @@ npm run build 2>&1 | grep -i "error"
 2. Ask **Claude directly** to explain the pattern/flow
 3. Create documentation based on findings
 
-### Notion API Issues
-1. Check `.env` file for valid token and database ID
-2. Use **general-purpose agent** to research Notion API docs
+### Directus API Issues
+1. Check `.env` for a valid token and site ID
+2. Use **general-purpose agent** to research Directus API docs
 3. Update code based on findings
 4. Test with `npm run build`
 
@@ -85,11 +85,11 @@ npm run build 2>&1 | grep -i "error"
 
 | File | Purpose | Modify When |
 |------|---------|-------------|
-| `src/_data/notion.js` | Fetches posts from Notion | API changes, new fields needed, error handling |
+| `src/_data/posts.mjs` | Fetches posts from Directus | API changes, new fields needed, error handling |
 | `.eleventy.js` | 11ty configuration | Build process changes, adding plugins |
 | `src/_templates/default.liquid` | Main page layout | Design changes, new sections |
 | `src/styles/tailwind.css` | Tailwind config | Styling changes, color schemes |
-| `.env` | Environment variables | Changing Notion token or database ID |
+| `.env` | Environment variables | Changing Directus token, URL, or site ID |
 | `package.json` | Dependencies | Adding packages, updating versions |
 
 ## Testing Changes
@@ -136,8 +136,8 @@ Direct question about patterns or approaches
 
 ## Performance Tips
 
-- **Cache Notion responses:** Already configured for 1 day in `notion.js`
-- **Fast builds:** 11ty is fast; most time is Notion API calls
+- **Cache Directus responses:** Configured in `posts.mjs` — fresh on build, 1 hour locally
+- **Fast builds:** 11ty is fast; most time is the Directus API call
 - **Development:** Use `npm run start` to avoid full rebuilds
 - **Git operations:** Use local git config for SSH key switching
 
@@ -151,13 +151,15 @@ Since this is on personal GitHub but with enterprise SSH keys configured:
 ## Environment Variables
 
 Must be set in `.env`:
-- `NOTION_TOKEN` - API key from https://www.notion.so/my-integrations
-- `DATABASE_ID` - Database ID from your Notion database URL
+- `DIRECTUS_URL` - Base URL of the Directus instance
+- `DIRECTUS_CHANDLER_FAMILY_TOKEN` - Static token used in the Authorization header
+- `DIRECTUS_SITE_ID` - Only posts with this `site_id` are published (defaults to `chandler-family`)
 
 Format:
 ```
-NOTION_TOKEN=ntn_XXXXX...
-DATABASE_ID=xxxxx...
+DIRECTUS_URL=https://directus.chandler-family.org
+DIRECTUS_CHANDLER_FAMILY_TOKEN=xxxxx...
+DIRECTUS_SITE_ID=chandler-family
 ```
 
 ## Documentation Files
@@ -176,14 +178,15 @@ npm outdated
 git config user.name
 git config user.email
 
-# Check Notion API integration access
-# Visit: https://www.notion.so/my-integrations
+# Check Directus collections (requires the token in your shell)
+curl --header "Authorization: Bearer $DIRECTUS_CHANDLER_FAMILY_TOKEN" \
+  --url "$DIRECTUS_URL/items/posts"
 
 # View build output
 npm run build 2>&1 | tail -50
 
 # Test specific data file
-node -e "require('./src/_data/notion.js')()"
+node -e 'import("./src/_data/posts.mjs").then(m => m.default()).then(p => console.log(p))'
 ```
 
 ## Quick Problem-Solving Flowchart
@@ -191,8 +194,8 @@ node -e "require('./src/_data/notion.js')()"
 ```
 Build fails?
 ├─ Check error message
-├─ Is it a Notion API error?
-│  └─ Check NOTION_TOKEN and DATABASE_ID in .env
+├─ Is it a Directus API error?
+│  └─ Check DIRECTUS_CHANDLER_FAMILY_TOKEN and DIRECTUS_URL in .env
 ├─ Is it a template syntax error?
 │  └─ Check for Liquid syntax issues (+ vs |append)
 ├─ Is it a Node error?
@@ -203,4 +206,4 @@ Build fails?
 
 ---
 
-**Last Updated:** February 2025
+**Last Updated:** November 2026
