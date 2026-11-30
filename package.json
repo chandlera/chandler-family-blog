@@ -4,8 +4,8 @@
   "description": "Blog for the chandler family.",
   "main": "index.js",
   "scripts": {
-    "start": "eleventy --serve && postcss ./src/styles/tailwind.css --o ./src/_tmp/style.css --watch",
-    "build": "eleventy && NODE_ENV=production postcss ./src/styles/tailwind.css --o ./src/_tmp/style.css"
+    "start": "eleventy --serve & postcss ./src/styles/tailwind.css --o ./src/_tmp/style.css --watch",
+    "build": "eleventy && NODE_ENV=production postcss ./src/styles/tailwind.css --o ./src/_tmp/style.css && cp ./src/_tmp/style.css ./public/css/style.css"
   },
   "repository": {
     "type": "git",
