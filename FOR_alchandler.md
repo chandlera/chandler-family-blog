@@ -208,8 +208,10 @@ private, the image will fail for visitors.
 
 ## Deployment
 
-Netlify runs `npm run build` and publishes `public/`. Required environment
-variables in the Netlify UI:
+Netlify runs `npm run build` and publishes `public/`. Content changes can
+also trigger a build without a git push via a Netlify build hook — see
+[docs/directus-build-hook.md](docs/directus-build-hook.md). Required
+environment variables in the Netlify UI:
 
 ```
 DIRECTUS_URL=https://directus.chandler-family.org
@@ -219,7 +221,7 @@ DIRECTUS_SITE_ID=chandler-family
 
 ## Potential Improvements
 
-1. **Build hook from Directus** — publish without a commit.
+1. **Build hook from Directus** — publish without a commit; runbook in [docs/directus-build-hook.md](docs/directus-build-hook.md).
 2. **Image optimization** — Directus can transform assets (`?width=...&format=webp`); use that instead of shipping originals.
 3. **RSS feed** — Eleventy can generate one from `posts`.
 4. **Gallery rendering** — `gallery` is normalized but not displayed yet.
