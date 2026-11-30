@@ -6,8 +6,12 @@ push. A build hook closes that gap: Directus sends an HTTP request, Netlify
 queues a build.
 
 ```
-Publish/edit a post in Directus
-        ↓  Directus Flow (webhook operation)
+Publish/edit/delete a post in Directus
+        ↓  Directus Flow
+Read Data (status, site_id)
+        ↓
+Run Script guard — blocks other sites and non-published posts
+        ↓  only when site_id = chandler-family and status = published
 POST https://api.netlify.com/build_hooks/<id>
         ↓
 Netlify builds and deploys the site
@@ -68,7 +72,17 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" -X POST "$HOOK"
    - Scope: `items` (older versions call this Activity).
    - Collections: `posts`.
    - Actions: `create`, `update`, `delete`.
-4. **Operation:** Webhook / Request URL.
+4. **Operation:** Read Data — fetch the affected post so the guard can see its current fields.
+   - Collection: `posts`.
+   - IDs: `{{ $trigger.keys }}`.
+   - Fields: `status`, `site_id`.
+   - Limit: `1`.
+   - Set the operation **key** to `read_post` (the guard looks for it there; it also handles other common shapes).
+5. **Operation:** Run Script — paste the contents of
+   [`directus/scripts/block-unpublished-webhook.js`](../directus/scripts/block-unpublished-webhook.js).
+   Keep **Continue on error** off for this operation; a thrown error is what
+   stops the flow before the webhook.
+6. **Operation:** Webhook / Request URL.
    - Method: `POST`.
    - URL: the Netlify build hook URL.
    - Headers: `Content-Type: application/json`.
@@ -81,19 +95,26 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" -X POST "$HOOK"
      A static body is deliberate — template variables such as
      `{{ $trigger.event }}` can fail validation depending on the Directus
      version, and Netlify ignores the body.
-5. Save and enable the Flow.
+7. Save and enable the Flow.
 
-### Optional: only build for published posts
+### How the guard decides
 
-Add a condition so drafts and unrelated edits do not deploy. For an update,
-check that the new row is published; for a create, the same:
+The script reads the row fetched by the Read Data step and checks, in order:
 
-```
-$trigger.payload.status == 'published'
-```
+1. **No row** → allow. A deleted post can no longer be read, and the site
+   should rebuild to drop it.
+2. **`site_id` must equal `chandler-family`** (trimmed, case-insensitive) →
+   otherwise throw, so posts from other sites never trigger this blog.
+3. **`status` must equal `published`** (trimmed, case-insensitive) →
+   otherwise throw.
 
-Field names inside `$trigger.payload` vary by Directus version — verify
-with the Flow log before relying on it.
+A throw fails the Run Script operation and stops the flow, so the webhook is
+never called. Both values and the required site ID are constants at the top
+of the script.
+
+**Delete caveat:** if your Directus version treats a missing ID in Read Data
+as an error rather than an empty result, enable **Continue on error** on the
+Read Data step so the guard still runs and allows the build.
 
 ## 4. End-to-end test
 
