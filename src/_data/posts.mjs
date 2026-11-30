@@ -36,7 +36,6 @@ const fetchPage = async (page) => {
     "fields",
     "id,status,Title,Slug,Content,Excerpt,Featured_Image,Gallery,date_created,date_updated,site_id"
   );
-  url.searchParams.set("filter[status][_eq]", "Published");
   url.searchParams.set("filter[site_id][_eq]", SITE_ID);
 
   return EleventyFetch(url.toString(), {
@@ -51,11 +50,18 @@ const fetchPage = async (page) => {
 const absoluteAssetRefs = (html) =>
   html.replace(/(src|href)="\/assets\//g, `$1="${BASE_URL}/assets/`);
 
+const isPublished = (post) => String(post.status || "").toLowerCase() === "published";
+
+const formatStatus = (status) => {
+  const value = String(status || "");
+  return value ? value.charAt(0).toUpperCase() + value.slice(1).toLowerCase() : "";
+};
+
 const normalizePost = (post) => ({
   id: post.id,
   title: post.Title || "",
   slug: post.Slug || slugify(post.Title || "", { lower: true, strict: true }),
-  status: post.status || "",
+  status: formatStatus(post.status),
   excerpt: post.Excerpt || null,
   content: absoluteAssetRefs(post.Content || ""),
   image: assetUrl(post.Featured_Image) || null,
@@ -82,7 +88,9 @@ export default async function () {
 
       for (const post of fresh) {
         seen.add(post.id);
-        posts.push(normalizePost(post));
+        if (isPublished(post)) {
+          posts.push(normalizePost(post));
+        }
       }
     }
 

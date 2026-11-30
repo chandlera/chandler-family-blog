@@ -35,7 +35,7 @@ The whole CMS integration lives in one file. It:
 
 1. Reads `DIRECTUS_URL`, `DIRECTUS_CHANDLER_FAMILY_TOKEN`, and `DIRECTUS_SITE_ID` from the environment.
 2. Calls `GET {DIRECTUS_URL}/items/posts` with `Authorization: Bearer <token>`.
-3. Filters to `status = Published` **and** `site_id = chandler-family`, sorts newest first, and asks for only the fields the site uses.
+3. Filters by `site_id = chandler-family` server-side, then keeps only posts whose `status` equals `published` — compared **case-insensitively**, because Directus select values are exact strings and the CMS stores `published`, not `Published`.
 4. Pages through results 100 at a time, so a growing blog doesn't silently lose posts at the API's page limit.
 5. Normalizes the Directus shape into the lowercase fields the templates expect.
 6. Returns an array, which Eleventy exposes to templates as `posts`.
@@ -154,6 +154,7 @@ loop pages until exhausted.
 - **Liquid truthiness is not JavaScript truthiness.** `""` is truthy, so guard on `null`, not empty strings.
 - **Tailwind sees only literal classes.** Dynamically assembled class names must exist in a scanned file (here, the generated HTML) or be safelisted.
 - **Assume every list endpoint paginates.** A for-loop over pages is cheap insurance against a post silently vanishing at item 101.
+- **Select values are exact strings.** A server-side `status = Published` filter matches nothing when the CMS stores `published`. Filter case-insensitively in code, then normalize the label for display.
 
 ## Common Tasks
 
@@ -200,7 +201,7 @@ private, the image will fail for visitors.
 |---|---|
 | Build throws "DIRECTUS_CHANDLER_FAMILY_TOKEN is not set" | Missing env var locally or in Netlify |
 | Build throws "Failed to fetch posts from Directus ... 403" | Token invalid, expired, or role lacks access |
-| Site builds but shows no posts | Filter mismatch (`site_id`, `status`) — check the CMS values |
+| Site builds but shows no posts | Filter mismatch — `site_id` must match exactly and `status` is compared case-insensitively; check the CMS values |
 | Post page 404s | `slug` changed; permalinks are generated from it |
 | Badge text invisible | CSS compiled before HTML (Tailwind purged the class) |
 | Styles not updating | Re-run `npm start`; Tailwind needs to recompile |
