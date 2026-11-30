@@ -112,6 +112,14 @@ A throw fails the Run Script operation and stops the flow, so the webhook is
 never called. Both values and the required site ID are constants at the top
 of the script.
 
+**Why a script and not a Condition operation?** Directus has no per-operation
+condition on the Request URL operation. The conditional construct is a
+separate **Condition** operation, which evaluates a filter-style object
+against `$last`. Read Data returns an array, and indexing into that array in
+a Condition is not reliable across versions. Throwing from the script is the
+supported way to stop a flow, and it can also distinguish a deleted post
+(no row, allow) from a filtered-out one.
+
 **Delete caveat:** if your Directus version treats a missing ID in Read Data
 as an error rather than an empty result, enable **Continue on error** on the
 Read Data step so the guard still runs and allows the build.
