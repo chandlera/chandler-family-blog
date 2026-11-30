@@ -8,8 +8,9 @@ const SITE_ID = process.env.DIRECTUS_SITE_ID || "chandler-family";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
 
-// A production build should reflect the CMS immediately; local dev can reuse the fetch for an hour.
-const CACHE_DURATION = process.env.ELEVENTY_RUN_MODE === "build" ? "0s" : "1h";
+// Directus is the source of truth, so fetch on every run. Set DIRECTUS_CACHE_DURATION
+// (e.g. "1h") to reuse a response instead.
+const CACHE_DURATION = process.env.DIRECTUS_CACHE_DURATION || "0s";
 
 if (!TOKEN) {
   throw new Error(

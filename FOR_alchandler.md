@@ -73,10 +73,11 @@ block-children call per post and had to reassemble blocks into markdown.
 | `Gallery` | `gallery` | Same URL normalization, array of strings |
 | `date_created` | `created` | Used for ordering |
 
-**Caching:** via `@11ty/eleventy-fetch`, stored in `.cache/`.
-`CACHE_DURATION` is `"0s"` during a production build (always fresh) and
-`"1h"` under `eleventy --serve` (keeps local development snappy). A missing
-token throws a clear error rather than silently publishing an empty site.
+**Caching:** via `@11ty/eleventy-fetch`, stored in `.cache/`. The default
+duration is `"0s"`, so every run reflects the CMS. Set
+`DIRECTUS_CACHE_DURATION` (for example `"1h"`) to reuse a response instead.
+A missing token throws a clear error rather than silently publishing an
+empty site.
 
 #### 2. Templates (`src/`)
 
