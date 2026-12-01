@@ -6,16 +6,22 @@ push. A build hook closes that gap: Directus sends an HTTP request, Netlify
 queues a build.
 
 ```
-Publish/edit/delete a post in Directus
-        ↓  Directus Flow
-Read Data (status, site_id)
+Publish/edit a post in Directus
+        ↓  Directus Flow (Event Hook, action)
+Read Data — the post's current status and site_id
         ↓
-Run Script guard — blocks other sites and non-published posts
-        ↓  only when site_id = chandler-family and status = published
+Transform Payload — flatten the row into two fields
+        ↓
+Condition — site_id = chandler-family and status = published
+        ↓  resolve only
 POST https://api.netlify.com/build_hooks/<id>
         ↓
 Netlify builds and deploys the site
 ```
+
+The guard reads the **stored row** rather than the trigger payload. That is
+deliberate: an update event only carries the fields that changed, so the
+payload alone cannot tell a published post's body edit from a draft edit.
 
 ## Access you need
 
@@ -66,81 +72,105 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" -X POST "$HOOK"
 
 ## 3. Create the Directus Flow
 
-1. In Directus, go to **Settings → Flows → Create Flow**.
-2. Name it `Trigger site build`.
-3. **Trigger:** Event Hook.
-   - Scope: `items` (older versions call this Activity).
-   - Collections: `posts`.
-   - Actions: `create`, `update`, `delete`.
-4. **Operation:** Read Data — fetch the affected post so the guard can see its current fields.
-   - Collection: `posts`.
-   - IDs: `{{ $trigger.keys }}`.
-   - Fields: `status`, `site_id`.
-   - Limit: `1`.
-   - Set the operation **key** to `read_post` (the guard looks for it there; it also handles other common shapes).
-5. **Operation:** Run Script — paste the contents of
-   [`directus/scripts/block-unpublished-webhook.js`](../directus/scripts/block-unpublished-webhook.js).
-   Keep **Continue on error** off for this operation; a thrown error is what
-   stops the flow before the webhook.
-6. **Operation:** Webhook / Request URL.
-   - Method: `POST`.
-   - URL: the Netlify build hook URL.
-   - Headers: `Content-Type: application/json`.
-   - Body:
+1. **Settings → Flows → Create Flow**. Name it `Trigger site build`.
+2. **Trigger: Event Hook**
+   - Type: **Action (Non-Blocking)**
+   - Scope: `items.update`
+   - Collections: `posts`
+
+   `items.update` only, on purpose: update events carry `keys`, while create
+   events carry `key`, and the Read Data filter below uses `keys[0]`.
+3. **Operation: Read Data** (key: `read_post`)
+   - Collection: `posts`
+   - IDs: **leave empty**
+   - Query (raw editor):
 
      ```json
-     {"source":"directus","collection":"posts"}
+     {
+       "filter": { "id": { "_eq": "{{ $trigger.keys[0] }}" } },
+       "fields": ["status", "site_id"],
+       "limit": 1
+     }
      ```
 
-     A static body is deliberate — template variables such as
-     `{{ $trigger.event }}` can fail validation depending on the Directus
-     version, and Netlify ignores the body.
+   - Permissions: leave on **From Trigger**
+4. **Operation: Transform Payload** (key: `post_guard`)
+
+   ```json
+   {
+     "status": "{{ read_post[0].status }}",
+     "site_id": "{{ read_post[0].site_id }}"
+   }
+   ```
+
+   This flattens the one-row array into plain fields. The Condition operation
+   is unreliable against arrays, but fine against an object.
+5. **Operation: Condition** (key: `is_published`)
+   - Condition Rules:
+
+     ```json
+     {
+       "$last": {
+         "status": { "_eq": "published" },
+         "site_id": { "_eq": "chandler-family" }
+       }
+     }
+     ```
+
+   - **Resolve** → connect to the webhook.
+   - **Reject** → leave empty; the flow ends and no build runs.
+6. **Operation: Webhook / Request URL**
+   - Method: `POST`
+   - URL: the Netlify build hook URL
+   - Headers: `Content-Type: application/json`
+   - Body: `{"source":"directus","collection":"posts"}`
 7. Save and enable the Flow.
 
-### How the guard decides
+### Gotchas that cost time
 
-The script reads the row fetched by the Read Data step and checks, in order:
+- **Do not put the item ID in Read Data's IDs field.** With a UUID primary
+  key, a serialized or unresolved value makes `validateKeys` throw
+  *"You don't have permission to access this."* — a misleading error that
+  looks like a role problem. The Query filter above avoids it.
+- **Update events have `keys`, not `key`.** `{{ $trigger.key }}` resolves to
+  `undefined` on an update and the query fails with an invalid UUID.
+- **A Condition reject is logged as a validation error**, for example
+  *"Validation failed for field `$last` at `status`"*. That is the guard
+  working, not a crash.
+- **The operation keys must match the variables.** Read Data must be keyed
+  `read_post`, or the Transform resolves to empty strings and the Condition
+  rejects everything.
+- **Keep the chain linear**: Trigger → Read Data → Transform → Condition →
+  Webhook. If the Condition is connected straight to Read Data, `$last` is
+  an array and every rule fails.
 
-1. **No row** → allow. A deleted post can no longer be read, and the site
-   should rebuild to drop it.
-2. **`site_id` must equal `chandler-family`** (trimmed, case-insensitive) →
-   otherwise throw, so posts from other sites never trigger this blog.
-3. **`status` must equal `published`** (trimmed, case-insensitive) →
-   otherwise throw.
+### What this does not cover
 
-A throw fails the Run Script operation and stops the flow, so the webhook is
-never called. Both values and the required site ID are constants at the top
-of the script.
-
-**Why a script and not a Condition operation?** Directus has no per-operation
-condition on the Request URL operation. The conditional construct is a
-separate **Condition** operation, which evaluates a filter-style object
-against `$last`. Read Data returns an array, and indexing into that array in
-a Condition is not reliable across versions. Throwing from the script is the
-supported way to stop a flow, and it can also distinguish a deleted post
-(no row, allow) from a filtered-out one.
-
-**Delete caveat:** if your Directus version treats a missing ID in Read Data
-as an error rather than an empty result, enable **Continue on error** on the
-Read Data step so the guard still runs and allows the build.
+- **Deletes** — deleting a published post will not rebuild the site; push or
+  run a build manually.
+- **Creates** — a post created directly as published is not covered by
+  `items.update`. Add a second flow with scope `items.create` and
+  `{{ $trigger.key }}` in the filter if you need it.
 
 ## 4. End-to-end test
 
-1. Edit a published post in Directus and save.
-2. In Netlify → Deploys, a build should start within a few seconds.
-3. Once it deploys, reload the site and confirm the change.
+1. Edit a published post and save → build starts.
+2. Save a draft → no build.
+3. Edit another site's post → no build.
+4. Netlify → Deploys should show the expected builds.
 
 If no build starts:
 
-- **Directus → Settings → Flows → Trigger site build → Logs** — the webhook
-  operation records the request and any error.
-- Netlify → Deploys — confirm the hook URL is still listed under Build hooks.
+- **Flow → Logs** — check which operation rejected or errored.
+- **Netlify → Deploys** — confirm the hook URL is still listed.
 
-## Notes
+## Operational notes
 
-- The hook URL is environment-specific and secret; do not commit it. If you
-  want to test locally, keep it in `.env` (already git-ignored) or export it
-  in the shell.
-- Every Flow-triggered run is a full rebuild. At this site's size that is
-  cheap, but avoid firing on every field change if it becomes noisy.
+- Flow definitions are cached **in memory**. After editing a flow, restart
+  the Directus container to be sure the change is live.
+- The runtime image ships no `npm`/`npx`. If `CACHE_STORE` is `redis`, clear
+  with `docker exec -it <container> node /directus/cli.js cache clear`;
+  otherwise only a restart clears the cache.
+- The hook URL is environment-specific and secret; do not commit it. Keep it
+  in `.env` (git-ignored) if you need it locally.
 - Pushing to `master` still deploys; the hook adds a second trigger.
